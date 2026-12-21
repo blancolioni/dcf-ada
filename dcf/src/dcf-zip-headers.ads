@@ -128,6 +128,16 @@ package DCF.Zip.Headers is
 
    Bad_Local_Header : exception;
 
+   procedure Read_Local_Header
+     (Stream       : in out Root_Zipstream_Type'Class;
+      Header_Index :        Zs_Index_Type;
+      Header       :    out Local_File_Header;
+      Data_Index   :    out Zs_Index_Type);
+   --  Read and check the local header at Header_Index, and give the index
+   --  of the entry's data, after its name and extra field. Raise
+   --  Zip64_Archive if the header is ZIP64 (Appnote 4.5.3): sizes of all
+   --  ones, or a ZIP64 extra field.
+
    procedure Write
      (Stream : in out Root_Zipstream_Type'Class;
       Header : in     Local_File_Header);

@@ -78,6 +78,11 @@ package DCF.Zip is
    --  every entry, and extracting one that isn't readable raises
    --  Unsupported_Entry.
 
+   function Unreadable_Reason (Object : Archived_File) return String
+     with Pre => not Object.Readable;
+   --  Why the entry can't be extracted: "encrypted", "compressed with
+   --  bzip2", and so on
+
    function Extra_Field (Object : Archived_File) return Ada.Streams.Stream_Element_Array;
    --  The entry's extra field in the central directory (Appnote 4.5), such
    --  as an extended timestamp

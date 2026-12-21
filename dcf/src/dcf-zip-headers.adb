@@ -79,6 +79,40 @@ package body DCF.Zip.Headers is
       --  PK12, PK34, ...
    end Pk_Signature;
 
+   -----------------------
+   -- Read_Local_Header --
+   -----------------------
+
+   procedure Read_Local_Header
+     (Stream       : in out Root_Zipstream_Type'Class;
+      Header_Index :        Zs_Index_Type;
+      Header       :    out Local_File_Header;
+      Data_Index   :    out Zs_Index_Type)
+   is
+      Extra_Index : Zs_Index_Type;
+   begin
+      Set_Index (Stream, Header_Index);
+      Read_And_Check (Stream, Header);
+
+      Extra_Index := Header_Index + Zs_Size_Type (Local_Header_Length)
+        + Zs_Size_Type (Header.Filename_Length);
+      Data_Index := Extra_Index + Zs_Size_Type (Header.Extra_Field_Length);
+
+      declare
+         Extra : Stream_Element_Array
+           (1 .. Stream_Element_Offset (Header.Extra_Field_Length));
+      begin
+         Set_Index (Stream, Extra_Index);
+         Blockread (Stream, Extra);
+         if Header.Dd.Compressed_Size = 16#FFFF_FFFF#
+           or else Header.Dd.Uncompressed_Size = 16#FFFF_FFFF#
+           or else Has_Extra_Field (Extra, Zip64_Extra_Field_Tag)
+         then
+            raise Zip64_Archive with "ZIP64 local header";
+         end if;
+      end;
+   end Read_Local_Header;
+
    ---------------------
    -- Has_Extra_Field --
    ---------------------
