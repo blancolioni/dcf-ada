@@ -72,6 +72,14 @@ package body DCF.Zip is
      (Object.Node.Method_Code in Compression_Format_Code.Store | Compression_Format_Code.Deflate
       and then (Object.Node.Bit_Flag and not Readable_Flags) = 0);
 
+   function Unreadable_Reason (Object : Archived_File) return String is
+     (if Object.Node.Encrypted_2_X then "encrypted"
+      elsif Object.Node.Method_Code not in
+        Compression_Format_Code.Store | Compression_Format_Code.Deflate
+      then "compressed with " & Method_Name (Object.Node.Method_Code)
+      else "uses unsupported features (general purpose flags"
+           & Object.Node.Bit_Flag'Image & ")");
+
    function Extra_Field (Object : Archived_File) return Ada.Streams.Stream_Element_Array is
      (Object.Node.Extra);
 

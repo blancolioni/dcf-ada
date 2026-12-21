@@ -55,10 +55,13 @@ package body DCF.Unzip.Streams is
       Method                     : Pkzip_Method;
       use Zip;
    begin
+      --  The local header may be ZIP64 when the central header isn't
       begin
-         DCF.Streams.Set_Index (Zip_Stream, Header_Index);
-         Zip.Headers.Read_And_Check (Zip_Stream, Local_Header);
+         Zip.Headers.Read_Local_Header
+           (Zip_Stream, Header_Index, Local_Header, Work_Index);
       exception
+         when Zip.Zip64_Archive =>
+            raise;
          when Zip.Headers.Bad_Local_Header =>
             raise Zip.Archive_Corrupted with "Bad local header";
          when others =>
@@ -66,34 +69,6 @@ package body DCF.Unzip.Streams is
       end;
 
       Method := Method_From_Code (Local_Header.Zip_Type);
-
-      --  A local header may be ZIP64 when the central header isn't
-      --  (Appnote 4.5.3): sizes of 16#FFFF_FFFF#, with the real ones in a
-      --  ZIP64 extra field.
-      declare
-         Extra : Ada.Streams.Stream_Element_Array
-           (1 .. Ada.Streams.Stream_Element_Offset (Local_Header.Extra_Field_Length));
-      begin
-         DCF.Streams.Set_Index
-           (Zip_Stream,
-            Header_Index + DCF.Streams.Zs_Size_Type
-              (Zip.Headers.Local_Header_Length + Local_Header.Filename_Length));
-         Zip.Blockread (Zip_Stream, Extra);
-         if Local_Header.Dd.Compressed_Size = 16#FFFF_FFFF#
-           or else Local_Header.Dd.Uncompressed_Size = 16#FFFF_FFFF#
-           or else Zip.Headers.Has_Extra_Field (Extra, Zip.Headers.Zip64_Extra_Field_Tag)
-         then
-            raise Zip.Zip64_Archive with "ZIP64 local header";
-         end if;
-      end;
-
-      --  Calculate offset of data
-      Work_Index :=
-        Work_Index +
-        DCF.Streams.Zs_Size_Type
-          (Local_Header.Filename_Length +
-           Local_Header.Extra_Field_Length +
-           Zip.Headers.Local_Header_Length);
 
       Data_Descriptor_After_Data :=
         (Local_Header.Bit_Flag and Zip.Headers.Descriptor_Flag_Bit) /= 0;
@@ -155,13 +130,7 @@ package body DCF.Unzip.Streams is
       Verify_Integrity : in     Boolean) is
    begin
       if not File.Readable then
-         raise Zip.Unsupported_Entry with
-           File.Name & ": "
-           & (if File.Encrypted then "encrypted"
-              elsif (File.Bit_Flag and not 2#0000_1000_0000_1110#) /= 0
-              then "uses unsupported features (general purpose flags"
-                   & File.Bit_Flag'Image & ")"
-              else "compressed with " & Zip.Method_Name (File.Method_Code));
+         raise Zip.Unsupported_Entry with File.Name & ": " & File.Unreadable_Reason;
       end if;
 
       Unzip_File
