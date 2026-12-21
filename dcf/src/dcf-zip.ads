@@ -65,6 +65,27 @@ package DCF.Zip is
 
    function CRC_32 (Object : Archived_File) return Unsigned_32;
 
+   function Method_Code (Object : Archived_File) return Unsigned_16;
+   --  The entry's compression method, as PKWARE's Appnote numbers it
+   --  (4.4.5): 0 for stored, 8 for deflate, 12 for bzip2, and so on
+
+   function Bit_Flag (Object : Archived_File) return Unsigned_16;
+   --  The entry's general purpose bit flag (Appnote 4.4.4)
+
+   function Readable (Object : Archived_File) return Boolean;
+   --  True if the entry can be extracted: it is stored or deflated, and
+   --  uses no feature that isn't supported, such as encryption. Load lists
+   --  every entry, and extracting one that isn't readable raises
+   --  Unsupported_Entry.
+
+   function Extra_Field (Object : Archived_File) return Ada.Streams.Stream_Element_Array;
+   --  The entry's extra field in the central directory (Appnote 4.5), such
+   --  as an extended timestamp
+
+   function Method_Name (Code : Unsigned_16) return String;
+   --  The name of compression method Code, such as "deflate" or "bzip2",
+   --  or "method N" for one without a name
+
    -----------------------------------------------------------------------------
 
    type Zip_Info is new Ada.Finalization.Controlled with private;
@@ -78,6 +99,15 @@ package DCF.Zip is
 
    Archive_Corrupted   : exception;
    Duplicate_Name      : exception;
+
+   Zip64_Archive       : exception;
+   --  The archive is in the ZIP64 format (Appnote 4.3.14, 4.5.3), which
+   --  isn't read. Load raises it when the end of central directory or an
+   --  entry's central header shows it, and extracting raises it when only
+   --  the entry's local header does.
+
+   Unsupported_Entry   : exception;
+   --  Extracting an entry that isn't Readable
 
    --  Old name for Archive_corrupted. Change: 22-Oct-2017
    --  Issues: archive stream is not necessarily a *file*; the naming
@@ -211,7 +241,9 @@ private
    type Dir_Node;
    type P_Dir_Node is access Dir_Node;
 
-   type Dir_Node (Name_Len : Natural) is record
+   type Dir_Node
+     (Name_Len  : Natural;
+      Extra_Len : Ada.Streams.Stream_Element_Count) is record
       Left, Right   : P_Dir_Node;
       Dico_Name     : String (1 .. Name_Len);  --  UPPER if case-insensitive search
       File_Name     : String (1 .. Name_Len);
@@ -220,10 +252,12 @@ private
       Uncomp_Size   : File_Size_Type;
       Crc_32        : Unsigned_32;
       Date_Time     : Time;
-      Method        : Pkzip_Method;
+      Method_Code   : Unsigned_16;
+      Bit_Flag      : Unsigned_16;
       Name_Encoding : Zip_Name_Encoding;
       Read_Only     : Boolean;  --  TBD: attributes of most supported systems
       Encrypted_2_X : Boolean;
+      Extra         : Ada.Streams.Stream_Element_Array (1 .. Extra_Len);
    end record;
 
    type Zip_Archive_Format_Type is (Zip_32, Zip_64);  --  Supported so far: Zip_32

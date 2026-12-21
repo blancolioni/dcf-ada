@@ -24,6 +24,7 @@
 with DCF.Zip.Headers;
 
 with Ada.Characters.Handling;
+with Ada.Exceptions;
 with Ada.IO_Exceptions;
 with Ada.Unchecked_Deallocation;
 
@@ -45,7 +46,7 @@ package body DCF.Zip is
      (Object.Node.Date_Time);
 
    function Compressed (Object : Archived_File) return Boolean is
-     (Object.Node.Method = Deflate);
+     (Object.Node.Method_Code = Compression_Format_Code.Deflate);
 
    function Encrypted (Object : Archived_File) return Boolean is
      (Object.Node.Encrypted_2_X);
@@ -55,6 +56,47 @@ package body DCF.Zip is
 
    function CRC_32 (Object : Archived_File) return Unsigned_32 is
      (Object.Node.Crc_32);
+
+   function Method_Code (Object : Archived_File) return Unsigned_16 is
+     (Object.Node.Method_Code);
+
+   function Bit_Flag (Object : Archived_File) return Unsigned_16 is
+     (Object.Node.Bit_Flag);
+
+   --  The general purpose flags that an entry can be extracted with: the
+   --  options of the method (bits 1 and 2), the data descriptor (bit 3)
+   --  and the language encoding flag (bit 11), as for Valid_Bitflag.
+   Readable_Flags : constant Unsigned_16 := 2#0000_1000_0000_1110#;
+
+   function Readable (Object : Archived_File) return Boolean is
+     (Object.Node.Method_Code in Compression_Format_Code.Store | Compression_Format_Code.Deflate
+      and then (Object.Node.Bit_Flag and not Readable_Flags) = 0);
+
+   function Extra_Field (Object : Archived_File) return Ada.Streams.Stream_Element_Array is
+     (Object.Node.Extra);
+
+   function Method_Name (Code : Unsigned_16) return String is
+     (case Code is
+         when 0  => "stored",
+         when 1  => "shrink",
+         when 2 .. 5 => "reduce",
+         when 6  => "implode",
+         when 8  => "deflate",
+         when 9  => "Deflate64",
+         when 10 => "PKWARE DCL implode",
+         when 12 => "bzip2",
+         when 14 => "LZMA",
+         when 16 => "IBM z/OS CMPSC",
+         when 18 => "IBM TERSE",
+         when 19 => "IBM LZ77",
+         when 20 | 93 => "Zstandard",
+         when 94 => "MP3",
+         when 95 => "XZ",
+         when 96 => "JPEG",
+         when 97 => "WavPack",
+         when 98 => "PPMd",
+         when 99 => "AE-x encryption",
+         when others => "method" & Code'Image);
 
    procedure Dispose is new Ada.Unchecked_Deallocation (Dir_Node, P_Dir_Node);
    procedure Dispose is new Ada.Unchecked_Deallocation (String, P_String);
@@ -151,7 +193,7 @@ package body DCF.Zip is
          Pseudo_Root : P_Dir_Node;
          Size        : Integer;
       begin
-         Pseudo_Root       := new Dir_Node (Name_Len => 0);
+         Pseudo_Root       := new Dir_Node (Name_Len => 0, Extra_Len => 0);
          Pseudo_Root.Right := Root;
          Tree_To_Vine (Pseudo_Root, Size);
          Vine_To_Tree (Pseudo_Root, Size);
@@ -211,10 +253,12 @@ package body DCF.Zip is
          Comp_Size, Uncomp_Size :        File_Size_Type;
          Crc_32                 :        Unsigned_32;
          Date_Time              :        Time;
-         Method                 :        Pkzip_Method;
+         Method_Code            :        Unsigned_16;
+         Bit_Flag               :        Unsigned_16;
          Name_Encoding          :        Zip_Name_Encoding;
          Read_Only              :        Boolean;
          Encrypted_2_X          :        Boolean;
+         Extra                  :        Ada.Streams.Stream_Element_Array;
          Root_Node              : in out P_Dir_Node)
       is
          procedure Insert_Into_Tree (Node : in out P_Dir_Node) is
@@ -223,6 +267,7 @@ package body DCF.Zip is
                Node :=
                  new Dir_Node'
                    ((Name_Len     => File_Name'Length,
+                    Extra_Len     => Extra'Length,
                     Left          => null,
                     Right         => null,
                     Dico_Name     => Dico_Name,
@@ -232,10 +277,12 @@ package body DCF.Zip is
                     Uncomp_Size   => Uncomp_Size,
                     Crc_32        => Crc_32,
                     Date_Time     => Date_Time,
-                    Method        => Method,
+                    Method_Code   => Method_Code,
+                    Bit_Flag      => Bit_Flag,
                     Name_Encoding => Name_Encoding,
                     Read_Only     => Read_Only,
-                    Encrypted_2_X => Encrypted_2_X));
+                    Encrypted_2_X => Encrypted_2_X,
+                    Extra         => Extra));
             elsif Dico_Name > Node.Dico_Name then
                Insert_Into_Tree (Node.Right);
             elsif Dico_Name < Node.Dico_Name then
@@ -275,13 +322,25 @@ package body DCF.Zip is
          Zip.Headers.Read_And_Check (From, Header);
          declare
             This_Name : String (1 .. Natural (Header.Short_Info.Filename_Length));
+            Extra     : Ada.Streams.Stream_Element_Array
+              (1 .. Ada.Streams.Stream_Element_Offset (Header.Short_Info.Extra_Field_Length));
          begin
             String'Read (From'Access, This_Name);
-            --  Skip extra field and entry comment
+            Blockread (From, Extra);
+            --  Skip the entry comment
             From.Set_Index
-              (From.Index +
-               DCF.Streams.Zs_Size_Type
-                 (Header.Short_Info.Extra_Field_Length + Header.Comment_Length));
+              (From.Index + DCF.Streams.Zs_Size_Type (Header.Comment_Length));
+
+            --  A size or offset that doesn't fit is in the ZIP64 extra field
+            --  (Appnote 4.4.8, 4.5.3), and so may an entry's whose does.
+            if Header.Short_Info.Dd.Compressed_Size = 16#FFFF_FFFF#
+              or else Header.Short_Info.Dd.Uncompressed_Size = 16#FFFF_FFFF#
+              or else Header.Local_Header_Offset = 16#FFFF_FFFF#
+              or else Zip.Headers.Has_Extra_Field (Extra, Zip.Headers.Zip64_Extra_Field_Tag)
+            then
+               raise Zip64_Archive with "ZIP64 entry " & This_Name;
+            end if;
+
             --  Now the whole i_th central directory entry is behind
             Insert
               (Dico_Name  => Normalize (This_Name, Case_Sensitive),
@@ -293,7 +352,8 @@ package body DCF.Zip is
                Uncomp_Size   => Header.Short_Info.Dd.Uncompressed_Size,
                Crc_32        => Header.Short_Info.Dd.Crc_32,
                Date_Time     => Header.Short_Info.File_Timedate,
-               Method        => Method_From_Code (Header.Short_Info.Zip_Type),
+               Method_Code   => Header.Short_Info.Zip_Type,
+               Bit_Flag      => Header.Short_Info.Bit_Flag,
                Name_Encoding =>
                  Boolean_To_Encoding
                    ((Header.Short_Info.Bit_Flag and Zip.Headers.Language_Encoding_Flag_Bit) /= 0),
@@ -302,6 +362,7 @@ package body DCF.Zip is
                  (Header.External_Attributes and 1) = 1,
                Encrypted_2_X =>
                  (Header.Short_Info.Bit_Flag and Zip.Headers.Encryption_Flag_Bit) /= 0,
+               Extra     => Extra,
                Root_Node => P);
             --  Since the files are usually well ordered, the tree as inserted
             --  is very unbalanced; we need to rebalance it from time to time
@@ -326,8 +387,11 @@ package body DCF.Zip is
    exception
       when Zip.Headers.Bad_End =>
          raise Zip.Archive_Corrupted with "Bad (or no) end-of-central-directory";
-      when Zip.Headers.Bad_Central_Header =>
-         raise Zip.Archive_Corrupted with "Bad central directory entry header";
+      when E : Zip.Headers.Bad_Central_Header =>
+         raise Zip.Archive_Corrupted with
+           "Bad central directory entry header"
+           & (if Ada.Exceptions.Exception_Message (E) = "" then ""
+              else ": " & Ada.Exceptions.Exception_Message (E));
    end Load;
 
    function Is_Loaded (Info : in Zip_Info) return Boolean is (Info.Loaded);
@@ -455,7 +519,7 @@ package body DCF.Zip is
          when Compression_Format_Code.Deflate =>
             return Deflate;
          when others =>
-            raise Constraint_Error with "Unknown compression method " & Code'Image;
+            raise Unsupported_Entry with "compressed with " & Method_Name (Code);
       end case;
    end Method_From_Code;
 

@@ -79,6 +79,26 @@ package body DCF.Zip.Headers is
       --  PK12, PK34, ...
    end Pk_Signature;
 
+   ---------------------
+   -- Has_Extra_Field --
+   ---------------------
+
+   function Has_Extra_Field
+     (Extra : Ada.Streams.Stream_Element_Array;
+      Tag   : Unsigned_16) return Boolean
+   is
+      Index : Stream_Element_Offset := Extra'First;
+   begin
+      while Index + 3 <= Extra'Last loop
+         if Intel_Nb (Extra (Index .. Index + 1)) = Tag then
+            return True;
+         end if;
+         Index := Index + 4
+           + Stream_Element_Offset (Unsigned_16'(Intel_Nb (Extra (Index + 2 .. Index + 3))));
+      end loop;
+      return False;
+   end Has_Extra_Field;
+
    procedure Pk_Signature (Buf : in out Stream_Element_Array; Code : Stream_Element) is
    begin
       Buf (1 .. 4) := (16#50#, 16#4B#, Code, Code + 1); -- PK12, PK34, ...
@@ -116,16 +136,21 @@ package body DCF.Zip.Headers is
       Header.External_Attributes             := Intel_Nb (Chb (39 .. 42));
       Header.Local_Header_Offset             := Intel_Nb (Chb (43 .. 46));
 
-      if not Valid_Version (Header.Short_Info) then
-         raise Bad_Central_Header with "Archive needs invalid version to extract";
+      --  The version needed to extract, the method and the other flags are
+      --  the entry's own: Load lists every entry, and Readable says which
+      --  can be extracted (Rose, #1932). Only what stops the archive from
+      --  being read at all is refused here.
+
+      if Header.Disk_Number_Start = 16#FFFF# then
+         raise Zip64_Archive with "ZIP64 disk number";
       end if;
 
       if Header.Disk_Number_Start /= 0 then
          raise Bad_Central_Header with "Archive may not span multiple volumes";
       end if;
 
-      if not Valid_Bitflag (Header.Short_Info) then
-         raise Bad_Central_Header with "Archive uses prohibited features";
+      if (Header.Short_Info.Bit_Flag and Masked_Directory_Flag_Bit) /= 0 then
+         raise Bad_Central_Header with "Central directory is encrypted";
       end if;
    end Read_And_Check;
 
@@ -265,6 +290,21 @@ package body DCF.Zip.Headers is
             Ilb := Stream_Element_Offset (I - Min_End_Start);
             if Pk_Signature (Large_Buffer (Ilb .. Ilb + 3), 5) then
                Copy_And_Check (Large_Buffer (Ilb .. Ilb + 21), The_End);
+
+               --  A ZIP64 archive has a ZIP64 end of central directory
+               --  locator (PK67) just before this record (Appnote 4.3.15),
+               --  and may have fields here that say to look for it.
+               if (Ilb >= 20 and then Pk_Signature (Large_Buffer (Ilb - 20 .. Ilb - 17), 6))
+                 or else The_End.Disknum = 16#FFFF#
+                 or else The_End.Disknum_With_Start = 16#FFFF#
+                 or else The_End.Disk_Total_Entries = 16#FFFF#
+                 or else The_End.Total_Entries = 16#FFFF#
+                 or else The_End.Central_Dir_Size = 16#FFFF_FFFF#
+                 or else The_End.Central_Dir_Offset = 16#FFFF_FFFF#
+               then
+                  raise Zip64_Archive with "ZIP64 end of central directory";
+               end if;
+
                --  At this point, the buffer was successfully read, the_end is
                --  is set with its standard contents.
                --
