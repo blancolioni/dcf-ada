@@ -534,16 +534,82 @@ package body DCF.Unzip.Entry_Readers is
    -- Open --
    ----------
 
+   --------------
+   -- Interval --
+   --------------
+
+   function Interval (Table : Restart_Table) return Stream_Element_Count is
+     (Stream_Element_Count (Table.Spacing));
+
+   ------------
+   -- Points --
+   ------------
+
+   function Points (Table : Restart_Table) return Natural is
+     (Natural (Table.List.Length));
+
+   ------------------
+   -- Set_Interval --
+   ------------------
+
+   procedure Set_Interval
+     (Table    : in out Restart_Table;
+      Interval :        Stream_Element_Count)
+   is
+   begin
+      Table.Spacing := Offset_Type (Interval);
+   end Set_Interval;
+
+   -----------
+   -- Clear --
+   -----------
+
+   procedure Clear (Table : in out Restart_Table) is
+   begin
+      for Point of Table.List loop
+         Free (Point);
+      end loop;
+      Table.List.Clear;
+   end Clear;
+
+   --------------
+   -- Finalize --
+   --------------
+
+   overriding procedure Finalize (Table : in out Restart_Table) is
+   begin
+      Clear (Table);
+   end Finalize;
+
+   ----------
+   -- Open --
+   ----------
+
    procedure Open
      (Reader           : in out Entry_Reader;
       Archive          :        DCF.Zip.Zip_Info;
       File             :        DCF.Zip.Archived_File;
       Restart_Interval :        Ada.Streams.Stream_Element_Count := Default_Restart_Interval)
    is
+   begin
+      Close (Reader);
+      Set_Interval (Reader.Own_Table, Restart_Interval);
+      Open (Reader, Archive, File, Reader.Own_Table'Unchecked_Access);
+   end Open;
+
+   procedure Open
+     (Reader  : in out Entry_Reader;
+      Archive :        DCF.Zip.Zip_Info;
+      File    :        DCF.Zip.Archived_File;
+      Table   : not null access Restart_Table'Class)
+   is
       Local : Zip.Headers.Local_File_Header;
       Data  : DCF.Streams.Zs_Index_Type;
    begin
-      Close (Reader);
+      if Restart_Table_Access (Table) /= Reader.Own_Table'Unchecked_Access then
+         Close (Reader);
+      end if;
+      Reader.Table := Restart_Table_Access (Table);
 
       if not File.Readable then
          raise Zip.Unsupported_Entry with File.Name & ": " & File.Unreadable_Reason;
@@ -563,7 +629,6 @@ package body DCF.Unzip.Entry_Readers is
       Reader.Data_Size := Offset_Type (File.Compressed_Size);
       Reader.Entry_Size := Offset_Type (File.Uncompressed_Size);
       Reader.Expected_CRC := File.CRC_32;
-      Reader.Interval := Offset_Type (Restart_Interval);
       Reader.CRC_Upto := 0;
       Reader.Checked := False;
       Reader.Failure := No_Failure;
@@ -597,7 +662,7 @@ package body DCF.Unzip.Entry_Readers is
    --------------------
 
    function Restart_Points (Reader : Entry_Reader) return Natural is
-     (Natural (Reader.Points.Length));
+     (if Reader.Table = null then 0 else Reader.Table.Points);
 
    ------------------------
    -- Last_Seek_Inflated --
@@ -742,7 +807,7 @@ package body DCF.Unzip.Entry_Readers is
       procedure Take_Point is
       begin
          Update_CRC;
-         Reader.Points.Append
+         Reader.Table.List.Append
            (new Restart_Point'
               (Output     => Reader.Output,
                Input      => Reader.Input,
@@ -790,12 +855,14 @@ package body DCF.Unzip.Entry_Readers is
             Raise_Failure (Reader);
          end if;
 
-         --  A restart point, once the output has gone Interval past the last
+         --  A restart point, once the output has gone the interval past the
+         --  table's last point. A reader behind the last point, perhaps
+         --  because another reader took it, takes none.
 
          if Reader.Output > 0
            and then Reader.Output >=
-             (if Reader.Points.Is_Empty then Reader.Interval
-              else Reader.Points.Last_Element.Output + Reader.Interval)
+             (if Reader.Table.List.Is_Empty then Reader.Table.Spacing
+              else Reader.Table.List.Last_Element.Output + Reader.Table.Spacing)
          then
             Take_Point;
          end if;
@@ -923,7 +990,7 @@ package body DCF.Unzip.Entry_Readers is
          return;
       end if;
 
-      for Point of Reader.Points loop
+      for Point of Reader.Table.List loop
          exit when Point.Output > To;
          Best := Point;
       end loop;
@@ -962,10 +1029,8 @@ package body DCF.Unzip.Entry_Readers is
 
    procedure Close (Reader : in out Entry_Reader) is
    begin
-      for Point of Reader.Points loop
-         Free (Point);
-      end loop;
-      Reader.Points.Clear;
+      Clear (Reader.Own_Table);
+      Reader.Table := null;
       Reader.Opened := False;
    end Close;
 
