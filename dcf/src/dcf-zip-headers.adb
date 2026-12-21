@@ -23,6 +23,11 @@
 
 package body DCF.Zip.Headers is
 
+   procedure Read_Unchecked
+     (Stream : in out Root_Zipstream_Type'Class;
+      Header :    out Local_File_Header);
+   --  Read a local header, checking its signature only
+
    use Ada.Streams;
 
    -----------------------------------------------------------
@@ -84,15 +89,20 @@ package body DCF.Zip.Headers is
    -----------------------
 
    procedure Read_Local_Header
-     (Stream       : in out Root_Zipstream_Type'Class;
-      Header_Index :        Zs_Index_Type;
-      Header       :    out Local_File_Header;
-      Data_Index   :    out Zs_Index_Type)
+     (Stream         : in out Root_Zipstream_Type'Class;
+      Header_Index   :        Zs_Index_Type;
+      Header         :    out Local_File_Header;
+      Data_Index     :    out Zs_Index_Type;
+      Check_Features :        Boolean := True)
    is
       Extra_Index : Zs_Index_Type;
    begin
       Set_Index (Stream, Header_Index);
-      Read_And_Check (Stream, Header);
+      if Check_Features then
+         Read_And_Check (Stream, Header);
+      else
+         Read_Unchecked (Stream, Header);
+      end if;
 
       Extra_Index := Header_Index + Zs_Size_Type (Local_Header_Length)
         + Zs_Size_Type (Header.Filename_Length);
@@ -215,7 +225,7 @@ package body DCF.Zip.Headers is
    -------------------------------------------------------------------------
    --  PKZIP local file header, in front of every file in archive - PK34  --
    -------------------------------------------------------------------------
-   procedure Read_And_Check
+   procedure Read_Unchecked
      (Stream : in out Root_Zipstream_Type'Class;
       Header :    out Local_File_Header)
    is
@@ -237,6 +247,14 @@ package body DCF.Zip.Headers is
       Header.Dd.Uncompressed_Size := Intel_Nb (Lhb (23 .. 26));
       Header.Filename_Length      := Intel_Nb (Lhb (27 .. 28));
       Header.Extra_Field_Length   := Intel_Nb (Lhb (29 .. 30));
+   end Read_Unchecked;
+
+   procedure Read_And_Check
+     (Stream : in out Root_Zipstream_Type'Class;
+      Header :    out Local_File_Header)
+   is
+   begin
+      Read_Unchecked (Stream, Header);
 
       if not Valid_Version (Header) then
          raise Bad_Local_Header with "Archived file needs invalid version to extract";

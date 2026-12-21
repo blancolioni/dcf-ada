@@ -49,6 +49,11 @@
 --    then. A mismatch makes that Read raise CRC_Error, and every later
 --    Read and Seek raise it too.
 --
+--  * The points can be kept in a Restart_Table that outlives the reader,
+--    and that every reader of the entry shares, so a point taken by one
+--    reader bounds the seeks of the readers opened after it. A reader
+--    opened without a table keeps its points to itself.
+--
 --  Several readers can share an archive's stream: a reader sets the
 --  stream's index before each read of it.
 
@@ -82,7 +87,39 @@ package DCF.Unzip.Entry_Readers is
    --  Zip.Unsupported_Entry if the entry isn't Readable, Zip.Zip64_Archive
    --  if its local header is ZIP64, and Zip.Archive_Corrupted if the local
    --  header is damaged. Reader keeps an access to Archive's stream, which
-   --  must outlive it.
+   --  must outlive it. Reader's restart points are its own, and Close frees
+   --  them.
+
+   type Restart_Table is tagged limited private;
+   --  The restart points of one entry, for every reader of it to share. A
+   --  table holds points of one entry of one archive: give it to readers of
+   --  that entry only, and Clear it if the archive's bytes change.
+
+   function Interval (Table : Restart_Table) return Ada.Streams.Stream_Element_Count;
+   --  How far apart its points are: Default_Restart_Interval unless set
+
+   function Points (Table : Restart_Table) return Natural;
+   --  How many points it holds
+
+   procedure Set_Interval
+     (Table    : in out Restart_Table;
+      Interval :        Ada.Streams.Stream_Element_Count)
+   with Pre => Interval > 0 and then Table.Points = 0;
+
+   procedure Clear (Table : in out Restart_Table)
+     with Post => Table.Points = 0;
+   --  Free its points
+
+   procedure Open
+     (Reader  : in out Entry_Reader;
+      Archive :        DCF.Zip.Zip_Info;
+      File    :        DCF.Zip.Archived_File;
+      Table   : not null access Restart_Table'Class)
+   with Pre => Archive.Is_Loaded;
+   --  Open File as the other Open does, with the restart points in Table,
+   --  which must be File's table and outlive Reader. Reader uses the
+   --  points already in Table and adds the ones it takes, and Close leaves
+   --  them there.
 
    function Is_Open (Reader : Entry_Reader) return Boolean;
 
@@ -115,7 +152,7 @@ package DCF.Unzip.Entry_Readers is
    --  For tests
 
    function Restart_Points (Reader : Entry_Reader) return Natural;
-   --  How many restart points the reader has taken
+   --  How many restart points the reader's table holds
 
    function Last_Seek_Inflated (Reader : Entry_Reader) return Offset_Type;
    --  How many bytes the last Seek inflated and discarded on its way to its
@@ -178,6 +215,15 @@ private
    package Point_Vectors is
      new Ada.Containers.Vectors (Positive, Restart_Point_Access);
 
+   type Restart_Table is new Ada.Finalization.Limited_Controlled with record
+      Spacing : Offset_Type := Default_Restart_Interval;
+      List    : Point_Vectors.Vector;   --  In order of Output
+   end record;
+
+   type Restart_Table_Access is access all Restart_Table'Class;
+
+   overriding procedure Finalize (Table : in out Restart_Table);
+
    Input_Buffer_Size : constant := 2**14;
 
    type Entry_Reader is new Ada.Finalization.Limited_Controlled with record
@@ -188,7 +234,6 @@ private
       Data_Size    : Offset_Type := 0;   --  Compressed size
       Entry_Size   : Offset_Type := 0;   --  Uncompressed size
       Expected_CRC : Unsigned_32 := 0;
-      Interval     : Offset_Type := Default_Restart_Interval;
 
       Output       : Offset_Type := 0;   --  Position
       CRC          : Unsigned_32 := 0;   --  Of the output before Output
@@ -217,7 +262,8 @@ private
       Buffer_Last  : Ada.Streams.Stream_Element_Offset := 0;
       Overrun      : Natural := 0;   --  Bytes supplied past the data
 
-      Points       : Point_Vectors.Vector;
+      Own_Table    : aliased Restart_Table;
+      Table        : Restart_Table_Access;   --  Own_Table or a shared one
       Seek_Cost    : Offset_Type := 0;
    end record;
 

@@ -129,14 +129,19 @@ package DCF.Zip.Headers is
    Bad_Local_Header : exception;
 
    procedure Read_Local_Header
-     (Stream       : in out Root_Zipstream_Type'Class;
-      Header_Index :        Zs_Index_Type;
-      Header       :    out Local_File_Header;
-      Data_Index   :    out Zs_Index_Type);
+     (Stream         : in out Root_Zipstream_Type'Class;
+      Header_Index   :        Zs_Index_Type;
+      Header         :    out Local_File_Header;
+      Data_Index     :    out Zs_Index_Type;
+      Check_Features :        Boolean := True);
    --  Read and check the local header at Header_Index, and give the index
    --  of the entry's data, after its name and extra field. Raise
    --  Zip64_Archive if the header is ZIP64 (Appnote 4.5.3): sizes of all
-   --  ones, or a ZIP64 extra field.
+   --  ones, or a ZIP64 extra field. Raise Bad_Local_Header if its signature
+   --  is wrong, and, if Check_Features, if it needs a version or features
+   --  that can't be extracted (Valid_Version, Valid_Bitflag): a reader that
+   --  only lists an entry that can't be extracted checks the header without
+   --  them.
 
    procedure Write
      (Stream : in out Root_Zipstream_Type'Class;
