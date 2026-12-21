@@ -171,6 +171,23 @@ package DCF.Zip.Headers is
 
    Bad_Central_Header : exception;
 
+   --  Bit 13: the central directory is encrypted (Appnote 4.4.4), so no
+   --  entry can be read, and the archive is refused.
+   Masked_Directory_Flag_Bit : constant := 2**13;
+
+   -------------------
+   --  Extra fields  --
+   -------------------
+
+   --  The tag of the ZIP64 extended information extra field (4.5.3)
+   Zip64_Extra_Field_Tag : constant Unsigned_16 := 16#0001#;
+
+   function Has_Extra_Field
+     (Extra : Ada.Streams.Stream_Element_Array;
+      Tag   : Unsigned_16) return Boolean;
+   --  True if Extra, an extra field of tagged blocks (4.5.1), has a block
+   --  with tag Tag. A block that runs past the end ends the search.
+
    procedure Write (Stream : in out Root_Zipstream_Type'Class; Header : in Central_File_Header);
 
    ---------------------------------------------
