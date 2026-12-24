@@ -181,7 +181,8 @@ package body DCF.Streams is
          Last                      := Item'First + (Stream.Elements'Last - Stream.Index);
          Item (Item'First .. Last) := Stream.Elements (Stream.Index .. Stream.Elements'Last);
 
-         Stream.EOF := True;
+         Stream.Index := Stream.Elements'Last + 1;
+         Stream.EOF   := True;
          --  If Last < Item'Last, the T'Read attribute raises End_Error
          --  because of the incomplete reading
       end if;
@@ -205,7 +206,8 @@ package body DCF.Streams is
       elsif Stream.Elements'Last - Stream.Index + 1 = Item'Length then
          Stream.Elements (Stream.Index .. Stream.Elements'Last) := Item;
 
-         Stream.EOF := True;
+         Stream.Index := Stream.Elements'Last + 1;
+         Stream.EOF   := True;
       else
          --  RM 13.13.1 (9) requires the item to be appended to the stream,
          --  but this might fail because the Stream_Element_Array is bounded.
@@ -219,16 +221,17 @@ package body DCF.Streams is
    procedure Set_Index (Stream : in out Array_Zipstream; To : Zs_Index_Type) is
       Index : constant Stream_Element_Offset := Stream_Element_Offset (To);
    begin
-      if (if Stream.Elements'Length > 0 then
-            Index not in Stream.Elements'Range
-          else
-            Index /= Stream.Elements'First)
-      then
+      --  The index may be one past the last element, the end of the
+      --  stream, as for a file: DCF.Zip.Headers.Load puts it there after
+      --  reading the end-of-central-directory record of an archive with no
+      --  comment.
+
+      if Index not in Stream.Elements'First .. Stream.Elements'Last + 1 then
          raise Constraint_Error;
       end if;
 
       Stream.Index := Index;
-      Stream.EOF   := False;
+      Stream.EOF   := Index > Stream.Elements'Last;
    end Set_Index;
 
 end DCF.Streams;
